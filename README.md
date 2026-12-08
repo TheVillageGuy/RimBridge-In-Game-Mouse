@@ -3,7 +3,8 @@
 A RimWorld 1.7 mod for RimBridgeServer 2.x. It uses the game's cursor artwork and handles input in the game client. It exposes these existing tool IDs.
 
 - `rimbridge_ingame_mouse/click` moves the cursor and clicks a UI surface, with optional text entry.
-- `rimbridge_ingame_mouse/hover` moves the cursor without clicking.
+- `rimbridge_ingame_mouse/hover` moves the cursor without clicking. While a button is held, it drags.
+- `rimbridge_ingame_mouse/mouse_down` and `rimbridge_ingame_mouse/mouse_up` press and release left, right, or middle. For a drag, hover at the start, press, hover at the destination, and release the same button.
 - `rimbridge_ingame_mouse/release` restores physical mouse input inside the game. The hold also expires after 60 seconds.
 - `rimbridge_ingame_mouse/status` reports the hold and client position.
 

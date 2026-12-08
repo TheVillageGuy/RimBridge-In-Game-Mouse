@@ -24,6 +24,16 @@ public sealed class InGameMouse
     private static Vector2 lastPosition;
     private static bool hasPosition;
     private static Texture2D? cursorTexture;
+    private static MethodInfo? runInputPass;
+    private static int heldButton = -1;
+    private static Vector2 lastDragPoint;
+    private static ButtonRequest? buttonRequest;
+    [ThreadStatic] private static bool injectingButton;
+
+    private sealed record ButtonRequest(int Button, bool Down)
+    {
+        public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     private sealed class Motion(float x, float y, int travelMs, Vector2? origin)
     {
@@ -67,6 +77,14 @@ public sealed class InGameMouse
         var succeeded = false;
         try
         {
+            lock (Sync)
+            {
+                if (heldButton >= 0)
+                {
+                    succeeded = true;
+                    return new { success = false, message = "Use mouse_up before clicking." };
+                }
+            }
             var current = await Move(x, y, travelMs, cancellationToken);
             await Task.Delay(pauseMs, cancellationToken);
             lock (Sync)
@@ -139,6 +157,91 @@ public sealed class InGameMouse
         }
     }
 
+    [Tool("rimbridge_ingame_mouse/mouse_down",
+        Description = "Press and hold a mouse button at the current in-game cursor position. First position the cursor with hover. To drag a slider, scrollbar, or other in-game control, call mouse_down, hover at the destination, then mouse_up with the same button. Use these tools for dragging inside RimWorld without moving the Windows pointer.")]
+    public static Task<object> MouseDown(CancellationToken cancellationToken,
+        [ToolParameter(Description = "Mouse button to hold: left, right, or middle.")] string button = "left") =>
+        SetButton(button, true, cancellationToken);
+
+    [Tool("rimbridge_ingame_mouse/mouse_up",
+        Description = "Release the held in-game mouse button at the current position. Use after moving the cursor with hover during a drag.")]
+    public static Task<object> MouseUp(CancellationToken cancellationToken,
+        [ToolParameter(Description = "Mouse button to release: left, right, or middle. Match the button used by mouse_down.")] string button = "left") =>
+        SetButton(button, false, cancellationToken);
+
+    private static async Task<object> SetButton(string button, bool down, CancellationToken cancellationToken)
+    {
+        int index = button switch { "left" => 0, "right" => 1, "middle" => 2, _ => -1 };
+        if (index < 0)
+            return new { success = false, message = "Use left, right, or middle." };
+
+        await InputGate.WaitAsync(cancellationToken);
+        try
+        {
+            ButtonRequest request;
+            lock (Sync)
+            {
+                if (down && (!IsHolding() || heldButton >= 0))
+                    return new { success = false, message = "Position the cursor with hover and release any held button first." };
+                if (!down && heldButton != index)
+                    return new { success = false, message = "That button is not held." };
+
+                request = new ButtonRequest(index, down);
+                buttonRequest = request;
+            }
+            await request.Completed.Task.WaitAsync(TimeSpan.FromSeconds(7), cancellationToken);
+            return new { success = true, button, held = down };
+        }
+        catch
+        {
+            Release();
+            throw;
+        }
+        finally
+        {
+            InputGate.Release();
+        }
+    }
+
+    private static void DispatchButtonAndDrag(object __instance, Vector2 __0, EventModifiers __1)
+    {
+        lock (Sync)
+        {
+            if (buttonRequest is { Down: true } pending && !IsHolding())
+            {
+                buttonRequest = null;
+                pending.Completed.TrySetCanceled();
+            }
+
+            var request = buttonRequest;
+            int button = request?.Button ?? heldButton;
+            if (button < 0)
+                return;
+
+            bool release = !IsHolding() || request is { Down: false };
+            if (request == null && !release && __0 == lastDragPoint)
+                return;
+
+            var type = release ? EventType.MouseUp : request != null ? EventType.MouseDown : EventType.MouseDrag;
+            injectingButton = true;
+            try
+            {
+                runInputPass!.Invoke(__instance, [type, button, __0, __1]);
+                if (release && button == 0)
+                    GUIUtility.hotControl = 0;
+
+                heldButton = release ? -1 : button;
+                lastDragPoint = __0;
+                buttonRequest = null;
+                request?.Completed.TrySetResult();
+            }
+            finally
+            {
+                injectingButton = false;
+            }
+        }
+    }
+
     [Tool("rimbridge_ingame_mouse/release",
         Description = "Hand control back to the player. Cancels pending cursor movement or a pending title-menu click and restores physical mouse input inside RimWorld immediately. The hold also expires automatically after 60 seconds.",
         ResultDescription = "Returns success after releasing the hold. Safe to call when there is no active hold.")]
@@ -148,6 +251,8 @@ public sealed class InGameMouse
         {
             motion?.RenderedAtTarget.TrySetCanceled();
             menuClick?.Completed.TrySetCanceled();
+            buttonRequest?.Completed.TrySetCanceled();
+            buttonRequest = null;
             motion = null;
         }
         return new { success = true };
@@ -159,7 +264,7 @@ public sealed class InGameMouse
     public static object Status()
     {
         lock (Sync)
-            return new { success = true, active = IsHolding(), hasPosition, x = lastPosition.x, y = lastPosition.y };
+            return new { success = true, active = IsHolding(), heldButton, hasPosition, x = lastPosition.x, y = lastPosition.y };
     }
 
     private static bool IsPointValid(float x, float y, int travelMs) =>
@@ -192,7 +297,9 @@ public sealed class InGameMouse
             try
             {
                 harmony.Patch(RequireMethod(dispatch, "ReadPhysMouse"), postfix: Patch(nameof(HoldPosition)));
-                harmony.Patch(RequireMethod(dispatch, "RunInputPass"), prefix: Patch(nameof(AllowPhysicalMouse)));
+                runInputPass = RequireMethod(dispatch, "RunInputPass");
+                harmony.Patch(runInputPass, prefix: Patch(nameof(AllowPhysicalMouse)));
+                harmony.Patch(RequireMethod(dispatch, "DispatchKeyboard"), prefix: Patch(nameof(DispatchButtonAndDrag)));
                 harmony.Patch(RequireMethod(dispatch, "RunScrollPass"), prefix: Patch(nameof(AllowPhysicalMouse)));
                 harmony.Patch(RequireMethod(typeof(WindowStack), "WindowStackOnGUI"), postfix: Patch(nameof(DrawCursor)));
                 harmony.Patch(RequireMethod(typeof(MainMenuDrawer), "MainMenuOnGUI"),
@@ -234,6 +341,8 @@ public sealed class InGameMouse
             else
             {
                 motion = null;
+                if (heldButton >= 0)
+                    __result = lastDragPoint;
             }
             lastPosition = __result;
             hasPosition = true;
@@ -243,7 +352,7 @@ public sealed class InGameMouse
     private static bool AllowPhysicalMouse()
     {
         lock (Sync)
-            return !IsHolding();
+            return injectingButton || (!IsHolding() && heldButton < 0);
     }
 
     private static void DrawCursor()
