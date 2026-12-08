@@ -107,8 +107,22 @@ public sealed partial class InGameMouse
                 }
             }
 
-            var click = await context.Tools.CallAsync("rimworld/click_ui_point",
-                new { targetId, x = point.x, y = point.y, button }, cancellationToken: cancellationToken);
+            RimBridgeToolCallResult<object> click;
+            lock (Sync)
+                bridgeClickButton = ButtonIndex(button);
+            try
+            {
+                click = await context.Tools.CallAsync("rimworld/click_ui_point",
+                    new { targetId, x = point.x, y = point.y, button }, cancellationToken: cancellationToken);
+            }
+            finally
+            {
+                lock (Sync)
+                {
+                    bridgeClickButton = -1;
+                    bridgeClickHeld = false;
+                }
+            }
             succeeded = click.Succeeded();
             if (text == null || !succeeded)
                 return new { success = succeeded, holdActive = succeeded, click.Error, click.Result };
@@ -337,6 +351,7 @@ public sealed partial class InGameMouse
             var harmony = new Harmony("local.rimbridge.ingame-mouse");
             try
             {
+                InstallButtonState(harmony, dispatch);
                 harmony.Patch(RequireMethod(dispatch, "ReadPhysMouse"), postfix: Patch(nameof(HoldPosition)));
                 runInputPass = RequireMethod(dispatch, "RunInputPass");
                 harmony.Patch(runInputPass, prefix: Patch(nameof(AllowPhysicalMouse)));
