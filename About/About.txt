@@ -12,7 +12,7 @@ Made for recording RimWorld playthroughs and walkthroughs. Viewers can follow th
 RimWorld 1.7, [url=https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077]Harmony[/url], and [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3727949765]Brrainz's RimBridgeServer 2.x[/url].
 
 [h2]Using it with Codex[/h2]
-Enable this mod, connect to RimWorld through GABS, and ask Codex to use the RimBridge mouse for in-game input. Look for click, hover, drag, scroll, mouse_down, mouse_up, release, and status under rimbridge_ingame_mouse. If the earlier prototype DLL is in the global BridgeTools folder, move it out before enabling this mod so the same tools are registered only once.
+Enable this mod, connect to RimWorld through GABS, and ask Codex to use the RimBridge mouse for in-game input. Look for click, hover, drag, scroll, mouse_down, mouse_up, release, and status under rimbridge_ingame_mouse.
 
 [h2]Source code[/h2]
 [url=https://github.com/TheVillageGuy/RimBridge-In-Game-Mouse]RimBridge In-Game Mouse on GitHub[/url]
