@@ -11,12 +11,10 @@ using Verse;
 
 namespace RimBridgeInGameMouse;
 
-public sealed class InGameMouse
+public sealed partial class InGameMouse
 {
     private static readonly object Sync = new();
     private static readonly SemaphoreSlim InputGate = new(1, 1);
-    private static readonly GUI.WindowFunction CursorWindow = DrawCursorContents;
-    private const int CursorWindowId = 2000000002;
 
     private static bool installed;
     private static Motion? motion;
@@ -54,38 +52,36 @@ public sealed class InGameMouse
     }
 
     [Tool("rimbridge_ingame_mouse/click",
-        Description = "Prefer this tool over Windows Computer Use for mouse clicks inside RimWorld, including ordinary left clicks and right-click context menus. First use rimworld/get_ui_layout or a fresh full-client rimworld/take_screenshot to locate the target. For a context menu, use button=right, inspect the resulting layout or screenshot, then click the menu on its own surface. The Windows pointer stays in place. Use rimbridge_ingame_mouse/release when handing back control.",
+        Description = "Prefer this tool over Windows Computer Use for mouse clicks inside RimWorld, including ordinary left clicks and right-click context menus. Pass a fresh UI element target ID from rimworld/get_ui_layout to click its center, or use a surface ID with explicit coordinates from a full-client screenshot. For a context menu, use button=right, inspect the resulting layout or screenshot, then click the menu on its own surface. The Windows pointer stays in place. Use rimbridge_ingame_mouse/release when handing back control.",
         ResultDescription = "Returns success, holdActive, and click or text-entry details. A successful click does not verify the resulting UI state.")]
     public static async Task<object> Click(IRimBridgeContext context, CancellationToken cancellationToken,
-        [ToolParameter(Description = "UI surface ID from a fresh layout, such as ui-surface:…, or main-menu for a left click on RimWorld's title menu.")] string targetId,
-        [ToolParameter(Description = "Horizontal pixel coordinate from the left edge of the full RimWorld client.")] float x,
-        [ToolParameter(Description = "Vertical pixel coordinate from the top edge of the full RimWorld client.")] float y,
+        [ToolParameter(Description = "Fresh ui-element: or ui-surface: ID, or main-menu with explicit coordinates for a left click on the title menu.")] string targetId,
+        [ToolParameter(Description = "Horizontal coordinate from the client left edge. Omit both coordinates to use the target center.")] float? x = null,
+        [ToolParameter(Description = "Vertical coordinate from the client top edge. Required with x.")] float? y = null,
         [ToolParameter(Description = "Mouse button: left, right, or middle. Use right to open a context menu where supported.")] string button = "left",
         [ToolParameter(Description = "Cursor travel duration in milliseconds, from 150 to 3000.")] int travelMs = 413,
         [ToolParameter(Description = "Pause after the cursor arrives and before clicking, from 100 to 2000 milliseconds.")] int pauseMs = 250,
         [ToolParameter(Description = "Optional text to set after a left click on a supported field outside the title menu. Requires textTargetId.")] string? text = null,
         [ToolParameter(Description = "Fresh ui-element: ID of the editable text field. Use with text.")] string? textTargetId = null)
     {
-        if (string.IsNullOrWhiteSpace(targetId) || !IsPointValid(x, y, travelMs) ||
-            button is not ("left" or "right" or "middle") || pauseMs is < 100 or > 2000 ||
+        if (string.IsNullOrWhiteSpace(targetId) || !IsTravelValid(travelMs) ||
+            ButtonIndex(button) < 0 || pauseMs is < 100 or > 2000 ||
             (targetId == "main-menu" && button != "left") ||
             (text != null && (button != "left" || targetId == "main-menu" ||
                 textTargetId?.StartsWith("ui-element:", StringComparison.Ordinal) != true)))
             return new { success = false, message = "A valid surface, point, button, timing and text target are required." };
 
         await InputGate.WaitAsync(cancellationToken);
-        var succeeded = false;
+        bool started = false;
+        bool succeeded = false;
         try
         {
-            lock (Sync)
-            {
-                if (heldButton >= 0)
-                {
-                    succeeded = true;
-                    return new { success = false, message = "Use mouse_up before clicking." };
-                }
-            }
-            var current = await Move(x, y, travelMs, cancellationToken);
+            if (HasHeldButton())
+                return new { success = false, message = "Use mouse_up before clicking." };
+
+            var point = await ResolvePoint(context, x, y, targetId, cancellationToken);
+            started = true;
+            var current = await Move(point.x, point.y, travelMs, cancellationToken);
             await Task.Delay(pauseMs, cancellationToken);
             lock (Sync)
             {
@@ -95,7 +91,7 @@ public sealed class InGameMouse
 
             if (targetId == "main-menu")
             {
-                var request = new MenuClick(new Vector2(x, y));
+                var request = new MenuClick(point);
                 lock (Sync)
                     menuClick = request;
                 try
@@ -112,7 +108,7 @@ public sealed class InGameMouse
             }
 
             var click = await context.Tools.CallAsync("rimworld/click_ui_point",
-                new { targetId, x, y, button }, cancellationToken: cancellationToken);
+                new { targetId, x = point.x, y = point.y, button }, cancellationToken: cancellationToken);
             succeeded = click.Succeeded();
             if (text == null || !succeeded)
                 return new { success = succeeded, holdActive = succeeded, click.Error, click.Result };
@@ -122,29 +118,39 @@ public sealed class InGameMouse
             succeeded = typing.Succeeded();
             return new { success = succeeded, holdActive = succeeded, click = click.Result, typing.Error, typing.Result };
         }
+        catch (ArgumentException ex)
+        {
+            return new { success = false, message = ex.Message };
+        }
         finally
         {
-            if (!succeeded)
+            if (started && !succeeded)
                 Release();
             InputGate.Release();
         }
     }
 
     [Tool("rimbridge_ingame_mouse/hover",
-        Description = "Prefer this tool over Windows Computer Use to move or hover the mouse inside RimWorld without clicking. Use a fresh layout or full-client screenshot to choose a point, then inspect the UI or take another screenshot to see a tooltip or hover state. Use rimbridge_ingame_mouse/release when handing back control.",
+        Description = "Prefer this tool over Windows Computer Use to move or hover the mouse inside RimWorld without clicking. Pass a fresh UI target ID or full-client coordinates. If a button is held, this sends drag events as the cursor moves. For an ordinary drag, prefer the single-call rimbridge_ingame_mouse/drag tool. Use rimbridge_ingame_mouse/release when handing back control.",
         ResultDescription = "Returns success, holdActive, and the destination in RimWorld client pixels.")]
-    public static async Task<object> Hover(CancellationToken cancellationToken,
-        [ToolParameter(Description = "Horizontal pixel coordinate from the left edge of the full RimWorld client.")] float x,
-        [ToolParameter(Description = "Vertical pixel coordinate from the top edge of the full RimWorld client.")] float y,
-        [ToolParameter(Description = "Cursor travel duration in milliseconds, from 150 to 3000.")] int travelMs = 413)
+    public static async Task<object> Hover(IRimBridgeContext context, CancellationToken cancellationToken,
+        [ToolParameter(Description = "Horizontal coordinate from the client left edge. Omit both coordinates to use the target center.")] float? x = null,
+        [ToolParameter(Description = "Vertical coordinate from the client top edge. Required with x.")] float? y = null,
+        [ToolParameter(Description = "Cursor travel duration in milliseconds, from 150 to 3000.")] int travelMs = 413,
+        [ToolParameter(Description = "Fresh UI element or surface ID. Omit x and y to move to its center.")] string? targetId = null)
     {
-        if (!IsPointValid(x, y, travelMs))
-            return new { success = false, message = "A valid screen point and travel duration are required." };
+        if (!IsTravelValid(travelMs))
+            return new { success = false, message = "Cursor travel must take 150 to 3000 ms." };
         await InputGate.WaitAsync(cancellationToken);
         try
         {
-            await Move(x, y, travelMs, cancellationToken);
-            return new { success = true, holdActive = true, x, y };
+            var point = await ResolvePoint(context, x, y, targetId, cancellationToken);
+            await Move(point.x, point.y, travelMs, cancellationToken);
+            return new { success = true, holdActive = true, x = point.x, y = point.y };
+        }
+        catch (ArgumentException ex)
+        {
+            return new { success = false, message = ex.Message };
         }
         catch
         {
@@ -171,14 +177,13 @@ public sealed class InGameMouse
 
     private static async Task<object> SetButton(string button, bool down, CancellationToken cancellationToken)
     {
-        int index = button switch { "left" => 0, "right" => 1, "middle" => 2, _ => -1 };
+        int index = ButtonIndex(button);
         if (index < 0)
             return new { success = false, message = "Use left, right, or middle." };
 
         await InputGate.WaitAsync(cancellationToken);
         try
         {
-            ButtonRequest request;
             lock (Sync)
             {
                 if (down && (!IsHolding() || heldButton >= 0))
@@ -186,11 +191,13 @@ public sealed class InGameMouse
                 if (!down && heldButton != index)
                     return new { success = false, message = "That button is not held." };
 
-                request = new ButtonRequest(index, down);
-                buttonRequest = request;
             }
-            await request.Completed.Task.WaitAsync(TimeSpan.FromSeconds(7), cancellationToken);
+            await SendButton(index, down, cancellationToken);
             return new { success = true, button, held = down };
+        }
+        catch (ArgumentException ex)
+        {
+            return new { success = false, message = ex.Message };
         }
         catch
         {
@@ -201,6 +208,33 @@ public sealed class InGameMouse
         {
             InputGate.Release();
         }
+    }
+
+    private static async Task SendButton(int index, bool down, CancellationToken cancellationToken)
+    {
+        var request = new ButtonRequest(index, down);
+        lock (Sync)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsHolding() || (down ? heldButton >= 0 : heldButton != index))
+                throw new InvalidOperationException("The cursor or button hold was released before the input could be sent.");
+            buttonRequest = request;
+        }
+        await request.Completed.Task.WaitAsync(TimeSpan.FromSeconds(7), cancellationToken);
+    }
+
+    private static int ButtonIndex(string button) => button switch
+    {
+        "left" => 0,
+        "right" => 1,
+        "middle" => 2,
+        _ => -1
+    };
+
+    private static bool HasHeldButton()
+    {
+        lock (Sync)
+            return heldButton >= 0;
     }
 
     private static void DispatchButtonAndDrag(object __instance, Vector2 __0, EventModifiers __1)
@@ -226,6 +260,8 @@ public sealed class InGameMouse
             injectingButton = true;
             try
             {
+                if (release && request != null && __0 != lastDragPoint)
+                    runInputPass!.Invoke(__instance, [EventType.MouseDrag, button, __0, __1]);
                 runInputPass!.Invoke(__instance, [type, button, __0, __1]);
                 if (release && button == 0)
                     GUIUtility.hotControl = 0;
@@ -267,8 +303,10 @@ public sealed class InGameMouse
             return new { success = true, active = IsHolding(), heldButton, hasPosition, x = lastPosition.x, y = lastPosition.y };
     }
 
-    private static bool IsPointValid(float x, float y, int travelMs) =>
-        float.IsFinite(x) && float.IsFinite(y) && x >= 0 && y >= 0 && travelMs is >= 150 and <= 3000;
+    private static bool IsPointValid(float x, float y) =>
+        float.IsFinite(x) && float.IsFinite(y) && x >= 0 && y >= 0;
+
+    private static bool IsTravelValid(int travelMs) => travelMs is >= 150 and <= 3000;
 
     private static bool IsHolding() => motion != null && Stopwatch.GetTimestamp() < motion.Expires;
 
@@ -278,6 +316,9 @@ public sealed class InGameMouse
         Motion current;
         lock (Sync)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (heldButton >= 0 && !IsHolding())
+                throw new InvalidOperationException("Wait for the previous button to be released before moving again.");
             current = new Motion(x, y, travelMs, hasPosition ? lastPosition : null);
             motion = current;
         }
@@ -301,7 +342,7 @@ public sealed class InGameMouse
                 harmony.Patch(runInputPass, prefix: Patch(nameof(AllowPhysicalMouse)));
                 harmony.Patch(RequireMethod(dispatch, "DispatchKeyboard"), prefix: Patch(nameof(DispatchButtonAndDrag)));
                 harmony.Patch(RequireMethod(dispatch, "RunScrollPass"), prefix: Patch(nameof(AllowPhysicalMouse)));
-                harmony.Patch(RequireMethod(typeof(WindowStack), "WindowStackOnGUI"), postfix: Patch(nameof(DrawCursor)));
+                harmony.Patch(RequireMethod(typeof(GUI), "ProcessPendingWindows"), postfix: Patch(nameof(DrawCursor)));
                 harmony.Patch(RequireMethod(typeof(MainMenuDrawer), "MainMenuOnGUI"),
                     prefix: Patch(nameof(BeginMenuDraw)), finalizer: Patch(nameof(EndMenuDraw)));
                 var guiButton = AccessTools.Method(typeof(GUI), "Button", [typeof(Rect), typeof(string), typeof(GUIStyle)])
@@ -357,34 +398,31 @@ public sealed class InGameMouse
 
     private static void DrawCursor()
     {
-        if (Event.current == null)
+        if (Event.current?.type != EventType.Repaint)
             return;
-        Vector2 position;
+
         lock (Sync)
         {
             if (!IsHolding() || !hasPosition)
                 return;
-            position = lastPosition;
-        }
 
-        var scaleX = (float)UI.screenWidth / Screen.width;
-        var scaleY = (float)UI.screenHeight / Screen.height;
-        var texture = cursorTexture ??= (Texture2D?)AccessTools.Field(typeof(CustomCursor), "CursorTex").GetValue(null);
-        if (texture == null)
-            return;
-        var rect = new Rect(position.x * scaleX - 3, position.y * scaleY - 3, texture.width, texture.height);
-        GUI.Window(CursorWindowId, rect, CursorWindow, string.Empty, GUIStyle.none);
-        GUI.BringWindowToFront(CursorWindowId);
-    }
+            var texture = cursorTexture ??= (Texture2D?)AccessTools.Field(typeof(CustomCursor), "CursorTex").GetValue(null);
+            if (texture == null)
+                return;
 
-    private static void DrawCursorContents(int id)
-    {
-        if (Event.current?.type != EventType.Repaint || cursorTexture is not { } texture)
-            return;
-        GUI.DrawTexture(new Rect(0, 0, texture.width, texture.height), texture);
-        lock (Sync)
-        {
-            if (motion is { Arrived: true } current && IsHolding())
+            // Draw after the actual windows. A cursor window would receive pointer hit tests.
+            var matrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.identity;
+            try
+            {
+                GUI.DrawTexture(new Rect(lastPosition.x - 3, lastPosition.y - 3, texture.width, texture.height), texture);
+            }
+            finally
+            {
+                GUI.matrix = matrix;
+            }
+
+            if (motion is { Arrived: true } current)
                 current.RenderedAtTarget.TrySetResult();
         }
     }

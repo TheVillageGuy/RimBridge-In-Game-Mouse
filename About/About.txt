@@ -1,17 +1,15 @@
-RimBridge In-Game Mouse gives RimBridgeServer a visible cursor inside RimWorld. You can watch it move to a button, hover over a tooltip, or open a right-click menu while your Windows pointer stays where you left it.
+Made for recording RimWorld playthroughs and walkthroughs. Viewers can follow the in-game cursor as it moves, hovers, clicks, scrolls, and drags. Your Windows pointer stays where you left it.
 
 [h2]What it adds[/h2]
 [list]
-[*]Move the in-game cursor to a specific point and hover or click.
-[*]Use left, right, and middle clicks on supported UI surfaces.
-[*]Enter text into a target field where supported.
-[*]Check the current cursor position or release the cursor to restore physical mouse input inside RimWorld. The hold also expires after 60 seconds.
+[*]Move the visible in-game cursor to a button or UI point and hover or click.
+[*]Use left, right, and middle clicks or drag between two points in one call.
+[*]Scroll a list directly or select controls using RimBridge UI target IDs.
+[*]Enter text into supported fields and release the cursor to return control to the player.
 [/list]
 
-Useful for recorded walkthroughs and for testing mod interfaces where it helps to see exactly what RimBridge clicked.
-
 [h2]Requirements[/h2]
-RimWorld 1.7, [url=https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077]Harmony[/url], and [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3727949765]RimBridgeServer 2.x[/url].
+RimWorld 1.7, [url=https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077]Harmony[/url], and [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3727949765]Brrainz's RimBridgeServer 2.x[/url].
 
-[h2]For RimBridge users[/h2]
-Look for rimbridge_ingame_mouse/click, hover, release, and status in your tool list. If you have the old standalone prototype DLL in the game's global BridgeTools folder, move that copy out before enabling this mod so the same tools are registered only once.
+[h2]Using it with Codex[/h2]
+Enable this mod, connect to RimWorld through GABS, and ask Codex to use the RimBridge mouse for in-game input. Look for click, hover, drag, scroll, mouse_down, mouse_up, release, and status under rimbridge_ingame_mouse. If the earlier prototype DLL is in the global BridgeTools folder, move it out before enabling this mod so the same tools are registered only once.

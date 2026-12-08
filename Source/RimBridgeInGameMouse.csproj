@@ -15,7 +15,7 @@
     <Reference Include="Assembly-CSharp" HintPath="$(GameDir)\Assembly-CSharp.dll" Private="false" />
   </ItemGroup>
   <PropertyGroup>
-    <Version>1.7.0</Version>
+    <Version>1.7.1</Version>
   </PropertyGroup>
   <Target Name="StageCompanion" AfterTargets="Build">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)/../1.7/BridgeTools" SkipUnchangedFiles="true" />

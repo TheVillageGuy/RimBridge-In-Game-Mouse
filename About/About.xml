@@ -3,7 +3,7 @@
   <name>RimBridge In-Game Mouse</name>
   <author>The Village Guy</author>
   <packageId>thevillageguy.rimbridgeingamemouse</packageId>
-  <modVersion>1.7.0</modVersion>
+  <modVersion>1.7.1</modVersion>
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
@@ -23,5 +23,8 @@
     <li>brrainz.rimbridgeserver</li>
     <li>brrainz.harmony</li>
   </loadAfter>
-  <description>Gives RimBridgeServer a visible cursor inside RimWorld for hovering, clicking, and opening right-click menus. Your Windows pointer stays where you left it. Requires RimWorld 1.7, Harmony, and RimBridgeServer 2.x.</description>
+  <description>Made for recording RimWorld playthroughs and walkthroughs. Viewers can follow the in-game cursor as it moves, hovers, clicks, scrolls, and drags. Your Windows pointer stays where you left it.
+
+Requires RimWorld 1.7, Harmony, and Brrainz's RimBridgeServer 2.x.
+https://steamcommunity.com/sharedfiles/filedetails/?id=3727949765</description>
 </ModMetaData>
