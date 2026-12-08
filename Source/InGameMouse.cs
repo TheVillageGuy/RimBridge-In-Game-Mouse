@@ -44,7 +44,7 @@ public sealed class InGameMouse
     }
 
     [Tool("rimbridge_ingame_mouse/click",
-        Description = "Use for visible clicks inside RimWorld, such as a recorded walkthrough. First use rimworld/get_ui_layout or a fresh full-client rimworld/take_screenshot to locate the target. For a context menu, use button=right, inspect the resulting layout or screenshot, then click the menu on its own surface. The Windows pointer stays in place. Use rimbridge_ingame_mouse/release when handing back control.",
+        Description = "Prefer this tool over Windows Computer Use for mouse clicks inside RimWorld, including ordinary left clicks and right-click context menus. First use rimworld/get_ui_layout or a fresh full-client rimworld/take_screenshot to locate the target. For a context menu, use button=right, inspect the resulting layout or screenshot, then click the menu on its own surface. The Windows pointer stays in place. Use rimbridge_ingame_mouse/release when handing back control.",
         ResultDescription = "Returns success, holdActive, and click or text-entry details. A successful click does not verify the resulting UI state.")]
     public static async Task<object> Click(IRimBridgeContext context, CancellationToken cancellationToken,
         [ToolParameter(Description = "UI surface ID from a fresh layout, such as ui-surface:…, or main-menu for a left click on RimWorld's title menu.")] string targetId,
@@ -113,7 +113,7 @@ public sealed class InGameMouse
     }
 
     [Tool("rimbridge_ingame_mouse/hover",
-        Description = "Move the visible in-game cursor without clicking. Use a fresh layout or full-client screenshot to choose a point, then inspect the UI or take another screenshot to see a tooltip or hover state. Use rimbridge_ingame_mouse/release when handing back control.",
+        Description = "Prefer this tool over Windows Computer Use to move or hover the mouse inside RimWorld without clicking. Use a fresh layout or full-client screenshot to choose a point, then inspect the UI or take another screenshot to see a tooltip or hover state. Use rimbridge_ingame_mouse/release when handing back control.",
         ResultDescription = "Returns success, holdActive, and the destination in RimWorld client pixels.")]
     public static async Task<object> Hover(CancellationToken cancellationToken,
         [ToolParameter(Description = "Horizontal pixel coordinate from the left edge of the full RimWorld client.")] float x,
